@@ -370,4 +370,49 @@ class MeterRegistryTest {
         verify(detector, times(1)).close();
     }
 
+    @Test
+    void concurrentRegisterAndLateMeterFilterShouldNotMissFilter() throws Exception {
+        Thread t1 = new Thread(() -> registry.counter("my.counter"));
+        Thread t2 = new Thread(() -> registry.config().commonTags("common", "tag"));
+        t1.start();
+        t2.start();
+        t1.join();
+        t2.join();
+
+        Counter after = registry.counter("my.counter");
+        assertThat(after.getId().getTag("common")).isEqualTo("tag");
+    }
+
+    @Test
+    void concurrentUnmarkStaleIdAndLateMeterFilterShouldNotThrow() throws Exception {
+        registry.counter("c1");
+        registry.counter("c2");
+        registry.config().commonTags("k1", "v1");
+
+        Throwable[] errs = new Throwable[2];
+        Thread t1 = new Thread(() -> {
+            try {
+                registry.counter("c1");
+            }
+            catch (Throwable t) {
+                errs[0] = t;
+            }
+        });
+        Thread t2 = new Thread(() -> {
+            try {
+                registry.config().commonTags("k2", "v2");
+            }
+            catch (Throwable t) {
+                errs[1] = t;
+            }
+        });
+        t1.start();
+        t2.start();
+        t1.join();
+        t2.join();
+
+        assertThat(errs[0]).isNull();
+        assertThat(errs[1]).isNull();
+    }
+
 }

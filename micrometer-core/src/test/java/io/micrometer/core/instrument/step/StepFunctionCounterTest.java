@@ -83,4 +83,20 @@ class StepFunctionCounterTest {
         assertThat(counter.count()).isEqualTo(3);
     }
 
+    @Test
+    void concurrentCountShouldNotDoubleCount() throws Exception {
+        AtomicInteger n = new AtomicInteger(5);
+        FunctionCounter counter = registry.more().counter("my.counter", Tags.empty(), n);
+
+        Thread t1 = new Thread(counter::count);
+        Thread t2 = new Thread(counter::count);
+        t1.start();
+        t2.start();
+        t1.join();
+        t2.join();
+
+        clock.add(config.step());
+        assertThat(counter.count()).isEqualTo(5.0);
+    }
+
 }
