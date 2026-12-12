@@ -629,7 +629,7 @@ class StepMeterRegistryTest {
 
         Deque<Double> publishedFunctionTimerTotals = new ArrayDeque<>();
 
-        private long lastScheduledPublishStartTime;
+        private volatile long lastScheduledPublishStartTime;
 
         @Nullable Runnable prePublishAction;
 

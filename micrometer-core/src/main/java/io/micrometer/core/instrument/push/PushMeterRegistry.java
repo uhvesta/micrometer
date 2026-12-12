@@ -37,7 +37,7 @@ public abstract class PushMeterRegistry extends MeterRegistry {
 
     private final Semaphore publishingSemaphore = new Semaphore(1);
 
-    private long lastScheduledPublishStartTime = 0L;
+    private volatile long lastScheduledPublishStartTime = 0L;
 
     private @Nullable ScheduledExecutorService scheduledExecutorService;
 
