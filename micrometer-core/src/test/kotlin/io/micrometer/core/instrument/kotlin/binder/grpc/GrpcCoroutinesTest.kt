@@ -30,12 +30,15 @@ import io.grpc.testing.protobuf.SimpleServiceGrpc
 import io.micrometer.core.instrument.binder.grpc.ObservationGrpcServerInterceptor
 import io.micrometer.core.instrument.kotlin.ObservationCoroutineContextServerInterceptor
 import io.micrometer.observation.Observation
+import io.micrometer.observation.ObservationHandler
 import io.micrometer.observation.ObservationRegistry
 import io.micrometer.observation.ObservationTextPublisher
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class GrpcCoroutinesTest {
 
@@ -67,10 +70,24 @@ class GrpcCoroutinesTest {
         val request = SimpleRequest.newBuilder()
             .setRequestMessage("hello")
             .build()
+        val stoppedLatch = CountDownLatch(1)
         observationRegistry.observationConfig()
             .observationHandler(ObservationTextPublisher())
+            .observationHandler(
+                object : ObservationHandler<Observation.Context> {
+                    override fun supportsContext(context: Observation.Context): Boolean = true
+
+                    override fun onStop(context: Observation.Context) {
+                        stoppedLatch.countDown()
+                    }
+                },
+            )
 
         stub.unaryRpc(request)
+
+        // Wait until server-side ObservationGrpcServerCallListener.onComplete() calls
+        // observation.stop(), which populates contextualName asynchronously after close().
+        assertThat(stoppedLatch.await(5, TimeUnit.SECONDS)).isTrue()
 
         assertThat<Observation>(echoServiceCoroutine.lastObservation).isNotNull()
             .extracting { it.context.contextualName }.isEqualTo("grpc.testing.SimpleService/UnaryRpc")
@@ -79,6 +96,7 @@ class GrpcCoroutinesTest {
     // This service has the same rpc method that the one defined in SimpleServiceGrpc
     class EchoServiceCoroutine(private val observationRegistry: ObservationRegistry) : AbstractCoroutineServerImpl() {
 
+        @Volatile
         var lastObservation: Observation? = null
 
         @RpcMethod(
