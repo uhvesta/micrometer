@@ -20,7 +20,6 @@ import io.micrometer.core.instrument.util.TimeUtils;
 
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.DoubleSupplier;
 
@@ -32,9 +31,6 @@ import java.util.function.DoubleSupplier;
  */
 public class TimeWindowMax {
 
-    private static final AtomicIntegerFieldUpdater<TimeWindowMax> rotatingUpdater = AtomicIntegerFieldUpdater
-        .newUpdater(TimeWindowMax.class, "rotating");
-
     private final Clock clock;
 
     private final long durationBetweenRotatesMillis;
@@ -44,9 +40,6 @@ public class TimeWindowMax {
     private int currentBucket;
 
     private volatile long lastRotateTimestampMillis;
-
-    @SuppressWarnings({ "unused", "FieldCanBeLocal" })
-    private volatile int rotating; // 0 - not rotating, 1 - rotating
 
     @SuppressWarnings("ConstantConditions")
     public TimeWindowMax(Clock clock, DistributionStatisticConfig config) {
@@ -135,37 +128,33 @@ public class TimeWindowMax {
             return;
         }
 
-        if (!rotatingUpdater.compareAndSet(this, 0, 1)) {
-            // Being rotated by other thread already.
-            return;
-        }
-
-        try {
-            synchronized (this) {
-                if (timeSinceLastRotateMillis >= durationBetweenRotatesMillis * ringBuffer.length) {
-                    // time since last rotation is enough to clear whole ring buffer
-                    for (AtomicLong bufferItem : ringBuffer) {
-                        bufferItem.set(0);
-                    }
-                    currentBucket = 0;
-                    lastRotateTimestampMillis = wallTime - timeSinceLastRotateMillis % durationBetweenRotatesMillis;
-                    return;
-                }
-
-                int iterations = 0;
-                do {
-                    ringBuffer[currentBucket].set(0);
-                    if (++currentBucket >= ringBuffer.length) {
-                        currentBucket = 0;
-                    }
-                    timeSinceLastRotateMillis -= durationBetweenRotatesMillis;
-                    lastRotateTimestampMillis += durationBetweenRotatesMillis;
-                }
-                while (timeSinceLastRotateMillis >= durationBetweenRotatesMillis && ++iterations < ringBuffer.length);
+        synchronized (this) {
+            wallTime = clock.wallTime();
+            timeSinceLastRotateMillis = wallTime - lastRotateTimestampMillis;
+            if (timeSinceLastRotateMillis < durationBetweenRotatesMillis) {
+                return;
             }
-        }
-        finally {
-            rotating = 0;
+
+            if (timeSinceLastRotateMillis >= durationBetweenRotatesMillis * ringBuffer.length) {
+                // time since last rotation is enough to clear whole ring buffer
+                for (AtomicLong bufferItem : ringBuffer) {
+                    bufferItem.set(0);
+                }
+                currentBucket = 0;
+                lastRotateTimestampMillis = wallTime - timeSinceLastRotateMillis % durationBetweenRotatesMillis;
+                return;
+            }
+
+            int iterations = 0;
+            do {
+                ringBuffer[currentBucket].set(0);
+                if (++currentBucket >= ringBuffer.length) {
+                    currentBucket = 0;
+                }
+                timeSinceLastRotateMillis -= durationBetweenRotatesMillis;
+                lastRotateTimestampMillis += durationBetweenRotatesMillis;
+            }
+            while (timeSinceLastRotateMillis >= durationBetweenRotatesMillis && ++iterations < ringBuffer.length);
         }
     }
 

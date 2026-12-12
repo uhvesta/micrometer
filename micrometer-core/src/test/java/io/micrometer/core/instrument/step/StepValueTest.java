@@ -106,4 +106,33 @@ class StepValueTest {
         assertThat(stepValue.poll()).isEqualTo(5L);
     }
 
+    @Test
+    void concurrentPollAcrossStepRolloverShouldReturnCompletedStepValue() throws Exception {
+        final AtomicLong aLong = new AtomicLong(42);
+        final long stepTime = 60;
+        final StepValue<Long> stepValue = new StepValue<Long>(clock, stepTime) {
+            @Override
+            public Supplier<Long> valueSupplier() {
+                return () -> aLong.getAndSet(0);
+            }
+
+            @Override
+            public Long noValue() {
+                return 0L;
+            }
+        };
+
+        clock.add(Duration.ofMillis(stepTime));
+        Long[] results = new Long[2];
+        Thread t1 = new Thread(() -> results[0] = stepValue.poll());
+        Thread t2 = new Thread(() -> results[1] = stepValue.poll());
+        t1.start();
+        t2.start();
+        t1.join();
+        t2.join();
+
+        assertThat(results[0]).isEqualTo(42L);
+        assertThat(results[1]).isEqualTo(42L);
+    }
+
 }

@@ -40,7 +40,7 @@ public class StepFunctionCounter<T> extends AbstractMeter implements FunctionCou
     }
 
     @Override
-    public double count() {
+    public synchronized double count() {
         T obj2 = ref.get();
         if (obj2 != null) {
             double prevLast = last;

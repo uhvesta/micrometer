@@ -74,4 +74,20 @@ class TimeWindowMaxTest {
             .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @Test
+    void concurrentRecordAndPollAcrossRotationShouldNotLoseRecord() throws Exception {
+        TimeWindowMax timeWindowMax = new TimeWindowMax(clock, 1000, 3);
+        timeWindowMax.record(10);
+        clock.add(Duration.ofSeconds(3));
+
+        Thread t1 = new Thread(timeWindowMax::poll);
+        Thread t2 = new Thread(() -> timeWindowMax.record(500));
+        t1.start();
+        t2.start();
+        t1.join();
+        t2.join();
+
+        assertThat(timeWindowMax.poll()).isEqualTo(500);
+    }
+
 }

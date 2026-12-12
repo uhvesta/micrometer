@@ -67,14 +67,20 @@ public abstract class StepValue<V> {
 
     private void rollCount(long now) {
         final long stepTime = now / stepMillis;
-        final long lastInit = lastInitPos.get();
-        if (lastInit < stepTime && lastInitPos.compareAndSet(lastInit, stepTime)) {
-            final V v = valueSupplier().get();
-            // Need to check if there was any activity during the previous step interval.
-            // If there was then the init position will move forward by 1, otherwise it
-            // will be older.
-            // No activity means the previous interval should be set to the `init` value.
-            previous = (lastInit == stepTime - 1) ? v : noValue();
+        if (lastInitPos.get() < stepTime) {
+            synchronized (this) {
+                final long lastInit = lastInitPos.get();
+                if (lastInit < stepTime) {
+                    final V v = valueSupplier().get();
+                    // Need to check if there was any activity during the previous step
+                    // interval. If there was then the init position will move forward by
+                    // 1, otherwise it will be older.
+                    // No activity means the previous interval should be set to the `init`
+                    // value.
+                    previous = (lastInit == stepTime - 1) ? v : noValue();
+                    lastInitPos.set(stepTime);
+                }
+            }
         }
     }
 
@@ -93,7 +99,7 @@ public abstract class StepValue<V> {
      * never roll over again after.
      * @since 1.11.0
      */
-    protected void _closingRollover() {
+    protected synchronized void _closingRollover() {
         // make sure value does not roll over again if passing a step boundary
         lastInitPos.set(Long.MAX_VALUE);
         previous = valueSupplier().get();

@@ -110,7 +110,7 @@ public abstract class MeterRegistry {
      * {@link #getOrCreateMeter(DistributionStatisticConfig, PauseDetector, NewMeterSupplier, Meter.Id, Function)}
      * is unguarded
      */
-    private final Map<Meter.Id, Meter> preFilterIdToMeterMap = new HashMap<>();
+    private final Map<Meter.Id, Meter> preFilterIdToMeterMap = new ConcurrentHashMap<>();
 
     /**
      * For reverse looking up pre-filter ID in {@link #preFilterIdToMeterMap} from the
@@ -124,7 +124,7 @@ public abstract class MeterRegistry {
      * guarded by meterMapLock, remove in {@link #unmarkStaleId(Meter.Id)} and other
      * operations unguarded
      */
-    private final Set<Meter.Id> stalePreFilterIds = new HashSet<>();
+    private final Set<Meter.Id> stalePreFilterIds = ConcurrentHashMap.newKeySet();
 
     /**
      * Map of meter id whose associated meter contains synthetic counterparts to those
@@ -672,11 +672,15 @@ public abstract class MeterRegistry {
     }
 
     private Meter.Id mapId(Meter.Id id) {
+        return mapId(id, filters);
+    }
+
+    private Meter.Id mapId(Meter.Id id, MeterFilter[] activeFilters) {
         if (id.syntheticAssociation() != null) {
             return id;
         }
         Meter.Id mappedId = id;
-        for (MeterFilter filter : filters) {
+        for (MeterFilter filter : activeFilters) {
             mappedId = filter.map(mappedId);
         }
         return mappedId;
@@ -692,14 +696,19 @@ public abstract class MeterRegistry {
             return m;
         }
 
-        Meter.Id mappedId = mapId(originalId);
+        MeterFilter[] snapshotFilters = this.filters;
+        Meter.Id mappedId = mapId(originalId, snapshotFilters);
         m = meterMap.get(mappedId);
 
         if (m != null) {
             // If the mapping exists and the meter is marked stale, then this meter is no
             // longer stale.
             if (isStaleId(originalId)) {
-                unmarkStaleId(originalId);
+                synchronized (meterMapLock) {
+                    if (this.filters.length == snapshotFilters.length) {
+                        unmarkStaleId(originalId);
+                    }
+                }
             }
             checkAndWarnAboutDoubleRegistration(m);
         }
@@ -709,6 +718,10 @@ public abstract class MeterRegistry {
             }
 
             synchronized (meterMapLock) {
+                if (this.filters.length != snapshotFilters.length) {
+                    snapshotFilters = this.filters;
+                    mappedId = mapId(originalId, snapshotFilters);
+                }
                 m = meterMap.get(mappedId);
 
                 if (m == null) {
@@ -838,8 +851,10 @@ public abstract class MeterRegistry {
                 final Meter removedMeter = meterMap.remove(mappedId);
                 if (removedMeter != null) {
                     Meter.Id preFilterIdToRemove = meterToPreFilterIdMap.remove(removedMeter);
-                    preFilterIdToMeterMap.remove(preFilterIdToRemove);
-                    stalePreFilterIds.remove(preFilterIdToRemove);
+                    if (preFilterIdToRemove != null) {
+                        preFilterIdToMeterMap.remove(preFilterIdToRemove);
+                        stalePreFilterIds.remove(preFilterIdToRemove);
+                    }
 
                     Set<Meter.Id> synthetics = syntheticAssociations.remove(mappedId);
                     if (synthetics != null) {
@@ -903,16 +918,16 @@ public abstract class MeterRegistry {
          * @return This configuration instance.
          */
         public synchronized Config meterFilter(MeterFilter filter) {
-            if (!meterMap.isEmpty()) {
-                logWarningAboutLateFilter();
-                synchronized (meterMapLock) {
+            synchronized (meterMapLock) {
+                if (!meterMap.isEmpty()) {
+                    logWarningAboutLateFilter();
                     stalePreFilterIds.addAll(preFilterIdToMeterMap.keySet());
                 }
+                MeterFilter[] newFilters = new MeterFilter[filters.length + 1];
+                System.arraycopy(filters, 0, newFilters, 0, filters.length);
+                newFilters[filters.length] = filter;
+                filters = newFilters;
             }
-            MeterFilter[] newFilters = new MeterFilter[filters.length + 1];
-            System.arraycopy(filters, 0, newFilters, 0, filters.length);
-            newFilters[filters.length] = filter;
-            filters = newFilters;
             return this;
         }
 
