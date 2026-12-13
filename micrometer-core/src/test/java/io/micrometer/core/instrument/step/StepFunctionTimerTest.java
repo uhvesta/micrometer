@@ -106,4 +106,24 @@ class StepFunctionTimerTest {
         assertThat(timer.totalTime(TimeUnit.SECONDS)).isEqualTo(150);
     }
 
+    @Test
+    void concurrentPollDoesNotDoubleCount() throws Exception {
+        Duration stepDuration = Duration.ofMillis(10);
+        Object state = new Object();
+        StepFunctionTimer<Object> timer = new StepFunctionTimer<>(mock(Meter.Id.class), clock, stepDuration.toMillis(),
+                state, o -> 5L, o -> 100.0, TimeUnit.SECONDS, TimeUnit.SECONDS);
+
+        Thread t1 = new Thread(timer::count);
+        Thread t2 = new Thread(() -> timer.totalTime(TimeUnit.SECONDS));
+        t1.start();
+        t2.start();
+        t1.join();
+        t2.join();
+
+        clock.add(stepDuration);
+
+        assertThat(timer.count()).isEqualTo(5.0);
+        assertThat(timer.totalTime(TimeUnit.SECONDS)).isEqualTo(100.0);
+    }
+
 }
