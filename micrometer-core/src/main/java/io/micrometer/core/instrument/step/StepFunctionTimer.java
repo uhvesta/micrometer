@@ -93,16 +93,22 @@ public class StepFunctionTimer<T> implements FunctionTimer, StepMeter {
     private void accumulateCountAndTotal() {
         T obj2 = ref.get();
         if (obj2 != null && clock.monotonicTime() - lastUpdateTime > 1e6) {
-            long prevLastCount = lastCount;
-            lastCount = Math.max(countFunction.applyAsLong(obj2), 0);
-            count.add(lastCount - prevLastCount);
+            synchronized (this) {
+                if (clock.monotonicTime() - lastUpdateTime > 1e6) {
+                    long prevLastCount = lastCount;
+                    long newCount = Math.max(countFunction.applyAsLong(obj2), 0);
+                    lastCount = newCount;
+                    count.add(newCount - prevLastCount);
 
-            double prevLastTime = lastTime;
-            lastTime = Math.max(
-                    TimeUtils.convert(totalTimeFunction.applyAsDouble(obj2), totalTimeFunctionUnit, baseTimeUnit()), 0);
-            total.add(lastTime - prevLastTime);
+                    double prevLastTime = lastTime;
+                    double newTime = Math.max(TimeUtils.convert(totalTimeFunction.applyAsDouble(obj2),
+                            totalTimeFunctionUnit, baseTimeUnit()), 0);
+                    lastTime = newTime;
+                    total.add(newTime - prevLastTime);
 
-            lastUpdateTime = clock.monotonicTime();
+                    lastUpdateTime = clock.monotonicTime();
+                }
+            }
         }
     }
 
