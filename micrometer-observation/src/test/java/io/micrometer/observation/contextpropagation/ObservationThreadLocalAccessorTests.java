@@ -23,6 +23,7 @@ import io.micrometer.context.ContextSnapshotFactory;
 import io.micrometer.observation.*;
 import io.micrometer.observation.Observation.Context;
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -56,6 +57,11 @@ class ObservationThreadLocalAccessorTests {
     @BeforeAll
     static void beforeAll() {
         ContextRegistry.getInstance().registerContextAccessor(mapContextAccessor);
+    }
+
+    @AfterAll
+    static void afterAll() {
+        ContextRegistry.getInstance().removeContextAccessor(mapContextAccessor);
     }
 
     @BeforeEach
