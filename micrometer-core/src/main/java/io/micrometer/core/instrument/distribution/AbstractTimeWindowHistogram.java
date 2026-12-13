@@ -22,7 +22,6 @@ import org.jspecify.annotations.Nullable;
 import java.io.PrintStream;
 import java.lang.reflect.Array;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 
 /**
  * An abstract base class for histogram implementations who maintain samples in a ring
@@ -35,10 +34,6 @@ import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
  */
 @SuppressWarnings("ConstantConditions")
 abstract class AbstractTimeWindowHistogram<T, U> implements Histogram {
-
-    @SuppressWarnings("rawtypes")
-    private static final AtomicIntegerFieldUpdater<AbstractTimeWindowHistogram> rotatingUpdater = AtomicIntegerFieldUpdater
-        .newUpdater(AbstractTimeWindowHistogram.class, "rotating");
 
     final DistributionStatisticConfig distributionStatisticConfig;
 
@@ -53,9 +48,6 @@ abstract class AbstractTimeWindowHistogram<T, U> implements Histogram {
     private volatile boolean accumulatedHistogramStale;
 
     private volatile long lastRotateTimestampMillis;
-
-    @SuppressWarnings({ "unused", "FieldCanBeLocal" })
-    private volatile int rotating; // 0 - not rotating, 1 - rotating
 
     @SuppressWarnings("NullAway.Init")
     private U accumulatedHistogram;
@@ -207,30 +199,26 @@ abstract class AbstractTimeWindowHistogram<T, U> implements Histogram {
             return;
         }
 
-        if (!rotatingUpdater.compareAndSet(this, 0, 1)) {
-            // Being rotated by other thread already.
-            return;
-        }
-
-        try {
-            int iterations = 0;
-            synchronized (this) {
-                do {
-                    resetBucket(ringBuffer[currentBucket]);
-                    if (++currentBucket >= ringBuffer.length) {
-                        currentBucket = 0;
-                    }
-                    timeSinceLastRotateMillis -= durationBetweenRotatesMillis;
-                    lastRotateTimestampMillis += durationBetweenRotatesMillis;
-                }
-                while (timeSinceLastRotateMillis >= durationBetweenRotatesMillis && ++iterations < ringBuffer.length);
-
-                resetAccumulatedHistogram();
-                accumulatedHistogramStale = true;
+        synchronized (this) {
+            long updatedLastRotateTimestampMillis = lastRotateTimestampMillis;
+            timeSinceLastRotateMillis = clock.wallTime() - updatedLastRotateTimestampMillis;
+            if (timeSinceLastRotateMillis < durationBetweenRotatesMillis) {
+                return;
             }
-        }
-        finally {
-            rotating = 0;
+            int iterations = 0;
+            do {
+                resetBucket(ringBuffer[currentBucket]);
+                if (++currentBucket >= ringBuffer.length) {
+                    currentBucket = 0;
+                }
+                timeSinceLastRotateMillis -= durationBetweenRotatesMillis;
+                updatedLastRotateTimestampMillis += durationBetweenRotatesMillis;
+            }
+            while (timeSinceLastRotateMillis >= durationBetweenRotatesMillis && ++iterations < ringBuffer.length);
+
+            resetAccumulatedHistogram();
+            accumulatedHistogramStale = true;
+            lastRotateTimestampMillis = updatedLastRotateTimestampMillis;
         }
     }
 
