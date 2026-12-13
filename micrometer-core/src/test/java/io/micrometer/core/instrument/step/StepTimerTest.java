@@ -24,6 +24,8 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -72,6 +74,30 @@ class StepTimerTest {
 
         assertThat(timer.count()).isEqualTo(2);
         assertThat(timer.totalTime(TimeUnit.MILLISECONDS)).isEqualTo(100);
+    }
+
+    @Test
+    void concurrentPollAtStepBoundaryDoesNotObserveStaleValues() throws Exception {
+        Duration stepDuration = Duration.ofMillis(10);
+        StepTimer timer = new StepTimer(mock(Meter.Id.class), clock,
+                DistributionStatisticConfig.builder().expiry(stepDuration).bufferLength(2).build(),
+                mock(PauseDetector.class), TimeUnit.MILLISECONDS, stepDuration.toMillis(), false);
+        timer.record(75, TimeUnit.MILLISECONDS);
+        timer.record(25, TimeUnit.MILLISECONDS);
+
+        clock.add(stepDuration);
+
+        AtomicLong observedCount = new AtomicLong(-1);
+        AtomicReference<Double> observedTotal = new AtomicReference<>(-1.0);
+        Thread t1 = new Thread(() -> observedCount.set(timer.count()));
+        Thread t2 = new Thread(() -> observedTotal.set(timer.totalTime(TimeUnit.MILLISECONDS)));
+        t1.start();
+        t2.start();
+        t1.join();
+        t2.join();
+
+        assertThat(observedCount.get()).isEqualTo(2L);
+        assertThat(observedTotal.get()).isEqualTo(100.0);
     }
 
 }

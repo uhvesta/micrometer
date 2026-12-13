@@ -63,13 +63,20 @@ public class StepTuple2<T1, T2> {
     private void rollCount(long now) {
         long stepTime = now / stepMillis;
         long lastInit = lastInitPos.get();
-        if (lastInit < stepTime && lastInitPos.compareAndSet(lastInit, stepTime)) {
-            // Need to check if there was any activity during the previous step interval.
-            // If there was then the init position will move forward by 1, otherwise it
-            // will be older.
-            // No activity means the previous interval should be set to the `init` value.
-            t1Previous = (lastInit == stepTime - 1) ? t1Supplier.get() : t1NoValue;
-            t2Previous = (lastInit == stepTime - 1) ? t2Supplier.get() : t2NoValue;
+        if (lastInit < stepTime) {
+            synchronized (this) {
+                lastInit = lastInitPos.get();
+                if (lastInit < stepTime) {
+                    // Need to check if there was any activity during the previous step
+                    // interval. If there was then the init position will move forward by
+                    // 1, otherwise it will be older.
+                    // No activity means the previous interval should be set to the `init`
+                    // value.
+                    t1Previous = (lastInit == stepTime - 1) ? t1Supplier.get() : t1NoValue;
+                    t2Previous = (lastInit == stepTime - 1) ? t2Supplier.get() : t2NoValue;
+                    lastInitPos.set(stepTime);
+                }
+            }
         }
     }
 
@@ -80,11 +87,11 @@ public class StepTuple2<T1, T2> {
      * never roll over again after.
      * @since 1.11.0
      */
-    protected void _closingRollover() {
-        // ensure rollover does not happen again
-        lastInitPos.set(Long.MAX_VALUE);
+    protected synchronized void _closingRollover() {
         t1Previous = t1Supplier.get();
         t2Previous = t2Supplier.get();
+        // ensure rollover does not happen again
+        lastInitPos.set(Long.MAX_VALUE);
     }
 
     /**
