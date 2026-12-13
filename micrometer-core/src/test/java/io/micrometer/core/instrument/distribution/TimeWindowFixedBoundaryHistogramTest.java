@@ -19,6 +19,8 @@ import io.micrometer.core.instrument.Clock;
 import io.micrometer.core.instrument.MockClock;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 class TimeWindowFixedBoundaryHistogramTest {
@@ -135,6 +137,32 @@ class TimeWindowFixedBoundaryHistogramTest {
 
             assertThat(histogram.takeSnapshot(0, 0, 0).histogramCounts())
                 .containsExactly(new CountAtBucket(Double.POSITIVE_INFINITY, 4));
+        }
+    }
+
+    @Test
+    void concurrentRecordDuringRotationDoesNotLoseSample() throws Exception {
+        MockClock clock = new MockClock();
+        try (TimeWindowFixedBoundaryHistogram histogram = new TimeWindowFixedBoundaryHistogram(clock,
+                DistributionStatisticConfig.builder()
+                    .serviceLevelObjectives(3.0, 6.0)
+                    .expiry(Duration.ofSeconds(1))
+                    .bufferLength(1)
+                    .build()
+                    .merge(DistributionStatisticConfig.DEFAULT),
+                false, false)) {
+            histogram.recordLong(3);
+            clock.add(Duration.ofSeconds(1));
+
+            Thread recorder = new Thread(() -> histogram.recordLong(3));
+            Thread reader = new Thread(() -> histogram.takeSnapshot(0, 0, 0));
+            recorder.start();
+            reader.start();
+            recorder.join();
+            reader.join();
+
+            assertThat(histogram.takeSnapshot(0, 0, 0).histogramCounts())
+                .containsExactly(new CountAtBucket(3.0, 1), new CountAtBucket(6.0, 0));
         }
     }
 
